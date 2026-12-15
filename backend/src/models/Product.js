@@ -28,4 +28,12 @@ const productSchema = new mongoose.Schema({
   countdownEnd: Date,
 }, { timestamps: true });
 
+// The product lists read newest-first, often narrowed to one institution,
+// category or the featured ones; these let the database jump straight to them
+// instead of reading and sorting every product each time.
+productSchema.index({ createdAt: -1 });
+productSchema.index({ institution: 1, createdAt: -1 });
+productSchema.index({ category: 1, createdAt: -1 });
+productSchema.index({ featured: 1, createdAt: -1 });
+
 export default mongoose.model('Product', productSchema);

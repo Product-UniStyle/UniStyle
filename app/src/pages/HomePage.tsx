@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useProducts } from '@/hooks/useProducts';
+import { useProductList } from '@/hooks/useProducts';
+import { api } from '@/lib/api';
 import { useCart } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { showToast } from '@/components/ToastContainer';
@@ -75,7 +76,7 @@ function CategoriesSection() {
 }
 
 function FeaturedProductsSection() {
-  const { products } = useProducts({ featured: true });
+  const { products } = useProductList({ featured: true, limit: 3 });
   const { addToCart } = useCart();
   const { isInWishlist, addToWishlist, removeFromWishlist } = useWishlist();
   const [current, setCurrent] = useState(0);
@@ -195,7 +196,7 @@ function ProductTile({ product }: { product: Product }) {
 }
 
 function BestSellersSection() {
-  const { products } = useProducts();
+  const { products } = useProductList({ limit: 6 });
   const bestSellers = products.slice(0, 6);
 
   return (
@@ -217,10 +218,16 @@ const universities = universityLogos;
 
 function UniversitiesSection() {
   const [selectedType, setSelectedType] = useState<'university' | 'school'>('university');
-  const { products } = useProducts();
-  const schools = Array.from(
-    new Set(products.filter(p => p.institutionType === 'school').map(p => p.institution).filter((n): n is string => !!n))
-  ).sort();
+  // The school names come from the server's short list instead of downloading
+  // every product just to read their names.
+  const [schools, setSchools] = useState<string[]>([]);
+  useEffect(() => {
+    let active = true;
+    api.getCategories()
+      .then(res => { if (active) setSchools(res.schools); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const typeButtonClass = (type: 'university' | 'school') =>
     `font-playfair inline-block text-sm font-normal tracking-widest uppercase px-8 py-4 transition-colors ${

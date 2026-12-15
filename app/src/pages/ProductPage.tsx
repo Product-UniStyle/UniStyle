@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Heart, HelpCircle, Truck, Share2, Check, Star, ChevronLeft, ChevronRight, ShoppingBag, ArrowRight, Lock, RefreshCw, Link2, MessageCircle, Facebook, Instagram, X } from 'lucide-react';
-import { useProduct, useProducts } from '@/hooks/useProducts';
+import { useProduct, useProductList } from '@/hooks/useProducts';
 import type { Product } from '@/data/products';
 import { api, type BackendReview } from '@/lib/api';
 import { getSizeChart } from '@/data/sizeCharts';
@@ -296,7 +296,14 @@ export function ProductPage() {
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const shareRef = useRef<HTMLDivElement>(null);
-  const { products: allProducts } = useProducts();
+  // Two short lists for the sections under the product, each asked for on its own
+  // (one extra slot because the product itself may come back in the list).
+  const { products: sameInstitution } = useProductList(
+    product?.institution ? { institution: product.institution, limit: 9 } : null
+  );
+  const { products: sameCategory } = useProductList(
+    product ? { category: product.category, notInstitution: product.institution ?? '', limit: 9 } : null
+  );
 
   useEffect(() => {
     if (!shareOpen) return;
@@ -327,7 +334,7 @@ export function ProductPage() {
   };
 
   const completeCollection = product
-    ? allProducts.filter(p => p.id !== product.id && p.institution && p.institution === product.institution).slice(0, 8)
+    ? sameInstitution.filter(p => p.id !== product.id && p.institution && p.institution === product.institution).slice(0, 8)
     : [];
 
   const handleShareInstagram = () => {
@@ -346,7 +353,7 @@ export function ProductPage() {
   })();
   // Same product type (e.g. bottles) from other institutions.
   const similarProducts = product
-    ? allProducts
+    ? sameCategory
         .filter(p => p.id !== product.id && p.category === product.category && p.institution !== product.institution)
         .slice(0, 8)
     : [];

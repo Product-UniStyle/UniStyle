@@ -5,9 +5,30 @@ import Product from '../models/Product.js';
 import { parseProductsFromCsv, slugify } from '../lib/sheetImport.js';
 import { requireImportKey } from '../middleware/importAuth.js';
 import { requireEditorOrAdmin } from '../middleware/auth.js';
+import { buildShopPage } from '../lib/shopCatalog.js';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
+
+// The shop page needs the whole catalog to filter, count and sort, so the server
+// keeps one copy in memory for a short while instead of asking the database on
+// every visit. Edits made through this server clear it at once; edits that reach
+// the database another way (another server copy, stock changes from orders)
+// show up within CATALOG_TTL_MS.
+const CATALOG_TTL_MS = 30 * 1000;
+let catalogCache = null; // { at, promise }
+
+function loadCatalog() {
+  if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) return catalogCache.promise;
+  const promise = Product.find({}, { __v: 0 }).sort({ createdAt: -1 }).lean().exec();
+  catalogCache = { at: Date.now(), promise };
+  promise.catch(() => { if (catalogCache?.promise === promise) catalogCache = null; });
+  return promise;
+}
+
+export function clearCatalogCache() {
+  catalogCache = null;
+}
 
 const colorSchema = z.object({ name: z.string().min(1), hex: z.string().min(1), images: z.array(z.string()).default([]) });
 
@@ -78,6 +99,7 @@ router.post('/import-sheet', requireImportKey, upload.single('file'), async (req
       );
       imported++;
     }
+    clearCatalogCache();
 
     res.json({
       dryRun: false,
@@ -114,14 +136,28 @@ router.get('/categories', async (req, res, next) => {
   }
 });
 
-// GET /api/products?category=&institution=&gender=&search=&featured=true&page=1&limit=20
+// GET /api/products/shop?gender=&category=&institution=&type=&color=&size=
+//   &availability=&discount=&minPrice=&maxPrice=&search=&sort=&page=1&limit=24
+// Lists are comma-separated. Returns one page of grid tiles (one per colour)
+// plus the counts and options the shop sidebar shows. See lib/shopCatalog.js.
+router.get('/shop', async (req, res, next) => {
+  try {
+    const products = await loadCatalog();
+    res.json(buildShopPage(products, req.query));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/products?category=&institution=&notInstitution=&gender=&search=&featured=true&page=1&limit=20
 router.get('/', async (req, res, next) => {
   try {
-    const { category, institution, gender, search, featured, page = 1, limit = 20 } = req.query;
+    const { category, institution, notInstitution, gender, search, featured, page = 1, limit = 20 } = req.query;
 
     const where = {
       ...(category ? { category: String(category) } : {}),
       ...(institution ? { institution: String(institution) } : {}),
+      ...(notInstitution !== undefined && institution === undefined ? { institution: { $ne: String(notInstitution) } } : {}),
       ...(gender ? { gender: String(gender) } : {}),
       ...(featured ? { featured: featured === 'true' } : {}),
       ...(search
@@ -138,7 +174,7 @@ router.get('/', async (req, res, next) => {
     const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
 
     const [products, total] = await Promise.all([
-      Product.find(where).sort({ createdAt: -1 }).skip(skip).limit(take),
+      Product.find(where).sort({ createdAt: -1 }).skip(skip).limit(take).lean(),
       Product.countDocuments(where),
     ]);
 
@@ -154,6 +190,7 @@ router.post('/', requireEditorOrAdmin, async (req, res, next) => {
     const data = productSchema.parse(req.body);
     const slug = await uniqueSlug(data.name);
     const product = await Product.create({ ...data, slug });
+    clearCatalogCache();
     res.status(201).json({ product });
   } catch (err) {
     next(err);
@@ -173,6 +210,7 @@ router.patch('/:id', requireEditorOrAdmin, async (req, res, next) => {
 
     Object.assign(product, data);
     await product.save();
+    clearCatalogCache();
     res.json({ product });
   } catch (err) {
     next(err);
@@ -184,6 +222,7 @@ router.delete('/:id', requireEditorOrAdmin, async (req, res, next) => {
   try {
     const product = await Product.findByIdAndDelete(req.params.id);
     if (!product) return res.status(404).json({ error: 'Product not found' });
+    clearCatalogCache();
     res.status(204).end();
   } catch (err) {
     next(err);

@@ -9,6 +9,7 @@ import Order from '../models/Order.js';
 import { requireAdmin, requireEditorOrAdmin } from '../middleware/auth.js';
 import { sendStaffCredentials, sendDeliveryOtp } from '../lib/mailer.js';
 import { createPresignedUploadUrl } from '../lib/s3.js';
+import { clearCatalogCache } from './products.js';
 
 const router = Router();
 
@@ -190,6 +191,7 @@ router.post('/inventory/adjust', requireEditorOrAdmin, async (req, res, next) =>
     // move to a transaction if concurrent stock edits become common.
     product.stock = newStock;
     await product.save();
+    clearCatalogCache();
 
     const log = await StockLog.create({
       productId: product._id,
@@ -319,6 +321,7 @@ router.post('/orders/:id/verify-delivery-otp', requireEditorOrAdmin, async (req,
       const newStock = Math.max(0, previousStock - item.quantity);
       product.stock = newStock;
       await product.save();
+      clearCatalogCache();
 
       await StockLog.create({
         productId: product._id,

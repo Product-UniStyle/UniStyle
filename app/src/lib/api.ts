@@ -126,11 +126,14 @@ export const api = {
   deleteAccount: () => request<void>('/auth/me', { method: 'DELETE' }),
 
   // ---- Products ----
-  getProducts: (params: { category?: string; institution?: string; gender?: string; search?: string; featured?: boolean; page?: number; limit?: number } = {}) => {
+  getProducts: (params: { category?: string; institution?: string; notInstitution?: string; gender?: string; search?: string; featured?: boolean; page?: number; limit?: number } = {}) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => { if (v !== undefined) qs.set(k, String(v)); });
     return request<{ products: BackendProduct[]; total: number; page: number; limit: number }>(`/products?${qs}`);
   },
+
+  // One page of shop tiles plus the sidebar counts; `query` is built by useShop.
+  getShop: (query: string) => request<ShopResponse>(`/products/shop?${query}`),
 
   getProductBySlug: (slug: string) => request<{ product: BackendProduct }>(`/products/${slug}`),
 
@@ -325,6 +328,35 @@ export interface BackendProduct {
   reviewCount?: number;
   badge?: string;
   countdownEnd?: string;
+}
+
+export interface ShopResponse {
+  entries: { productId: string; color: string | null }[];
+  products: BackendProduct[];
+  total: number;
+  page: number;
+  pages: number;
+  limit: number;
+  facets: {
+    gender: Record<string, number>;
+    institution: Record<string, number>;
+    category: Record<string, number>;
+    accessories: number;
+    size: Record<string, number>;
+    color: Record<string, number>;
+    discount: Record<string, number>;
+    availability: { in: number; out: number };
+  };
+  options: {
+    categories: string[];
+    accessoryCategories: string[];
+    universities: string[];
+    schools: string[];
+    sizes: string[];
+    colors: { name: string; hex: string }[];
+    minPrice: number;
+    maxPrice: number;
+  };
 }
 
 export interface BackendCartItem {

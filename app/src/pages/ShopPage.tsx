@@ -3,7 +3,8 @@ import { Link, useSearchParams, useLocation } from 'react-router-dom';
 import { X, Filter, Grid3X3, LayoutGrid, LayoutList, ChevronDown, ChevronRight, Search, GraduationCap } from 'lucide-react';
 import type { Product, ProductColor } from '@/data/products';
 import { getInstitutionLogo } from '@/data/institutions';
-import { useProducts } from '@/hooks/useProducts';
+import { useShop } from '@/hooks/useProducts';
+import type { ShopResponse } from '@/lib/api';
 import { useWishlist } from '@/context/WishlistContext';
 import gsap from 'gsap';
 
@@ -17,6 +18,24 @@ const DISCOUNT_TIERS = [10, 20, 30, 40, 50, 60, 70, 80, 90];
 
 const CLOTHING_ORDER = ['Hoodie', 'Sweatshirt', 'T-Shirt', 'Bottoms', 'Caps'];
 const CATEGORY_LABELS: Record<string, string> = { 'T-Shirt': 'T-Shirts', Hoodie: 'Hoodies', Sweatshirt: 'Sweatshirts' };
+
+// What the sidebar shows before the first answer arrives from the server.
+const EMPTY_FACETS: ShopResponse['facets'] = {
+  gender: {}, institution: {}, category: {}, accessories: 0, size: {}, color: {}, discount: {}, availability: { in: 0, out: 0 },
+};
+const EMPTY_OPTIONS: ShopResponse['options'] = {
+  categories: [], accessoryCategories: [], universities: [], schools: [], sizes: [], colors: [], minPrice: 0, maxPrice: 200,
+};
+
+// Returns `value` once it has stopped changing for `ms` milliseconds.
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
 
 // Builds a Google-style page list: first page, last page, a window around the
 // current page, and '...' where those ranges don't connect.
@@ -193,51 +212,8 @@ export function ShopPage() {
   // returns to this exact entry — reliably finds it again.
   const scrollStateKey = `shop-scroll:${location.key}`;
   const sectionRef = useRef<HTMLDivElement>(null);
-  const { products, loading } = useProducts();
 
-  // Which categories currently contain at least one accessory-flagged product —
-  // computed from live product data instead of a hardcoded category list, so
-  // adding a new accessory type never requires a code change.
-  const accessoryCategories = useMemo(
-    () => Array.from(new Set(products.filter(p => p.isAccessory).map(p => p.category).filter(Boolean))),
-    [products]
-  );
-
-  // The URL is the single source of truth for every filter — not a separate
-  // useState mirror — so the browser back/forward buttons, the navbar's active-link
-  // highlighting, and sidebar checkbox toggles all always agree on the current
-  // filter state instead of drifting apart.
-  const getParamList = (key: string) => {
-    const raw = searchParams.get(key);
-    return raw ? raw.split(',').filter(Boolean) : [];
-  };
-
-  const setParamList = (key: string, values: string[]) => {
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev);
-      if (values.length > 0) next.set(key, values.join(','));
-      else next.delete(key);
-      return next;
-    }, { replace: true });
-  };
-
-  const selectedCategories = useMemo(() => {
-    const raw = getParamList('category');
-    if (raw.includes('Accessories')) {
-      return Array.from(new Set([...raw.filter(c => c !== 'Accessories'), ...accessoryCategories]));
-    }
-    return raw;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, accessoryCategories]);
-  const selectedGenders = useMemo(() => getParamList('gender'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedInstitutions = useMemo(() => getParamList('institution'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedType = searchParams.get('type') as 'university' | 'school' | null;
-  const selectedColors = useMemo(() => getParamList('color'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedSizes = useMemo(() => getParamList('size'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedAvailability = useMemo(() => getParamList('availability'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
-  const selectedDiscounts = useMemo(() => getParamList('discount'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const [priceRange, setPriceRange] = useState<[number, number]>([0, 9999]);
+  const [priceRange, setPriceRange] = useState<[number, number] | null>(null); // null = whole price range
   const [sort, setSort] = useState('bestselling');
   const [gridCols, setGridCols] = useState(4);
   const [sortOpen, setSortOpen] = useState(false);
@@ -296,6 +272,70 @@ export function ShopPage() {
     };
   }, []);
 
+  // The server does the filtering, counting, sorting and paging, and sends back
+  // only the 24 tiles on this page plus the sidebar counts. Typing a search or
+  // dragging the price slider waits a moment so each key press isn't a request.
+  const debouncedSearch = useDebounced(searchQuery.trim(), 300);
+  const debouncedPrice = useDebounced(priceRange, 300);
+  const shopQuery = useMemo(() => {
+    const q = new URLSearchParams();
+    for (const key of ['gender', 'category', 'institution', 'type', 'color', 'size', 'availability', 'discount']) {
+      const value = searchParams.get(key);
+      if (value) q.set(key, value);
+    }
+    if (debouncedPrice) {
+      q.set('minPrice', String(debouncedPrice[0]));
+      q.set('maxPrice', String(debouncedPrice[1]));
+    }
+    if (debouncedSearch) q.set('search', debouncedSearch);
+    if (sort !== 'bestselling') q.set('sort', sort);
+    q.set('page', String(page));
+    q.set('limit', String(PAGE_SIZE));
+    q.sort();
+    return q.toString();
+  }, [searchParams, debouncedPrice, debouncedSearch, sort, page]);
+  const { data, tiles: pagedEntries, loading, failed } = useShop(shopQuery);
+  const facets = data?.facets ?? EMPTY_FACETS;
+  const options = data?.options ?? EMPTY_OPTIONS;
+  const total = data?.total ?? 0;
+  const totalPages = data?.pages ?? 1;
+  const currentPage = data?.page ?? page; // the server moves a page past the end back to the last one
+  const accessoryCategories = options.accessoryCategories;
+
+  // The URL is the single source of truth for every filter — not a separate
+  // useState mirror — so the browser back/forward buttons, the navbar's active-link
+  // highlighting, and sidebar checkbox toggles all always agree on the current
+  // filter state instead of drifting apart.
+  const getParamList = (key: string) => {
+    const raw = searchParams.get(key);
+    return raw ? raw.split(',').filter(Boolean) : [];
+  };
+
+  const setParamList = (key: string, values: string[]) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      if (values.length > 0) next.set(key, values.join(','));
+      else next.delete(key);
+      return next;
+    }, { replace: true });
+  };
+
+  const selectedCategories = useMemo(() => {
+    const raw = getParamList('category');
+    if (raw.includes('Accessories')) {
+      return Array.from(new Set([...raw.filter(c => c !== 'Accessories'), ...accessoryCategories]));
+    }
+    return raw;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, accessoryCategories]);
+  const selectedGenders = useMemo(() => getParamList('gender'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedInstitutions = useMemo(() => getParamList('institution'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedType = searchParams.get('type') as 'university' | 'school' | null;
+  const selectedColors = useMemo(() => getParamList('color'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedSizes = useMemo(() => getParamList('size'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedAvailability = useMemo(() => getParamList('availability'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+  const selectedDiscounts = useMemo(() => getParamList('discount'), [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Auto-expand the accessories subpanel when one of its subcategories is active
   // in the URL (e.g. arriving via a header link), without fighting a manual toggle.
   useEffect(() => {
@@ -303,20 +343,8 @@ export function ShopPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, accessoryCategories]);
 
-  const universities = useMemo(
-    () => Array.from(new Set(products.filter(p => (p.institutionType ?? 'university') === 'university').map(p => p.institution).filter((u): u is string => !!u))).sort(),
-    [products]
-  );
-
-  const schools = useMemo(
-    () => Array.from(new Set(products.filter(p => p.institutionType === 'school').map(p => p.institution).filter((u): u is string => !!u))).sort(),
-    [products]
-  );
-
-  const categories = useMemo(
-    () => Array.from(new Set(products.map(p => p.category).filter(Boolean))).sort(),
-    [products]
-  );
+  const { universities, schools, categories, sizes: allSizes, colors: colorOptions, minPrice, maxPrice } = options;
+  const shownPrice = priceRange ?? [minPrice, maxPrice];
 
   const accessorySubcategories = useMemo(
     () => categories.filter(c => accessoryCategories.includes(c)),
@@ -334,172 +362,10 @@ export function ShopPage() {
     return [...ordered, ...rest];
   }, [otherCategories]);
 
-  // Default ("Best Selling") product order: category first — Hoodie, Sweatshirt,
-  // T-Shirt, Bottoms, Caps, then anything else — and university alphabetically
-  // within each category, instead of leaving products in raw database order.
-  const categoryRank = useMemo(() => {
-    const ordered = CLOTHING_ORDER.filter(c => categories.includes(c));
-    const rest = categories.filter(c => !CLOTHING_ORDER.includes(c));
-    const map = new Map<string, number>();
-    [...ordered, ...rest].forEach((c, i) => map.set(c, i));
-    return map;
-  }, [categories]);
-
-  const sizeOrder = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
-  const allSizes = useMemo(() => {
-    const found = new Set<string>();
-    products.forEach(p => p.sizes?.forEach(s => found.add(s)));
-    return Array.from(found).sort((a, b) => {
-      const ai = sizeOrder.indexOf(a);
-      const bi = sizeOrder.indexOf(b);
-      if (ai === -1 && bi === -1) return a.localeCompare(b);
-      if (ai === -1) return 1;
-      if (bi === -1) return -1;
-      return ai - bi;
-    });
-  }, [products]);
-
-  const maxPrice = useMemo(
-    () => Math.ceil(Math.max(...products.map(p => p.salePrice || p.price), 200)),
-    [products]
-  );
-
-  const minPrice = useMemo(
-    () => (products.length > 0 ? Math.floor(Math.min(...products.map(p => p.salePrice || p.price))) : 0),
-    [products]
-  );
-
-  // Snap the price slider's bounds to the real catalog min/max the first time
-  // product data loads (the [0, 9999] initial value is just a placeholder so
-  // nothing gets filtered out while products are still loading). Only runs
-  // once, so it never stomps a range the user has since dragged themselves.
-  const priceInitializedRef = useRef(false);
-  useEffect(() => {
-    if (!priceInitializedRef.current && products.length > 0) {
-      priceInitializedRef.current = true;
-      setPriceRange([minPrice, maxPrice]);
-    }
-  }, [products, minPrice, maxPrice]);
-
-  // Derived from real product data — not a hardcoded palette — so any color name
-  // entered in the admin panel or a bulk-upload sheet shows up as a filter option.
-  const colorOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    products.forEach(p => p.colors?.forEach(c => { if (!map.has(c.name)) map.set(c.name, c.hex); }));
-    return Array.from(map, ([name, hex]) => ({ name, hex }));
-  }, [products]);
-
-  // Percentage a product's sale price undercuts its list price by (0 when not on sale).
-  const discountPercent = (p: Product) =>
-    p.salePrice && p.salePrice < p.price ? ((p.price - p.salePrice) / p.price) * 100 : 0;
-
-  // A product matches a set of "X% & above" tiers when it clears at least one
-  // of the selected thresholds (the loosest selected tier effectively wins).
-  const matchesDiscountTiers = (p: Product, tiers: string[]) =>
-    tiers.some(t => discountPercent(p) >= Number(t));
-
-  // Helper: apply all filters except one group, used for independent facet counts
-  const applyFilters = (
-    source: Product[],
-    opts: { genders?: string[]; cats?: string[]; unis?: string[]; type?: 'university' | 'school' | null; colors?: string[]; sizes?: string[]; avail?: string[]; price?: [number, number]; discounts?: string[] }
-  ) => {
-    let r = source;
-    if (opts.genders?.length) r = r.filter(p => p.gender?.some(g => opts.genders!.includes(g)));
-    if (opts.cats?.length) r = r.filter(p => opts.cats!.includes(p.category));
-    if (opts.unis?.length) r = r.filter(p => !!p.institution && opts.unis!.includes(p.institution));
-    if (opts.type) r = r.filter(p => (p.institutionType ?? 'university') === opts.type);
-    if (opts.colors?.length) r = r.filter(p => p.colors?.some(c => opts.colors!.includes(c.name)));
-    if (opts.sizes?.length) r = r.filter(p => p.sizes?.some(s => opts.sizes!.includes(s)));
-    if (opts.avail?.length) r = r.filter(p => opts.avail!.includes(p.inStock ? 'in' : 'out'));
-    if (opts.price) r = r.filter(p => { const ep = p.salePrice || p.price; return ep >= opts.price![0] && ep <= opts.price![1]; });
-    if (opts.discounts?.length) r = r.filter(p => matchesDiscountTiers(p, opts.discounts!));
-    return r;
-  };
-
-  // Base pools for each filter group (all active filters EXCEPT that group)
-  const genderBase = useMemo(() => applyFilters(products, { cats: selectedCategories, unis: selectedInstitutions, type: selectedType, colors: selectedColors, sizes: selectedSizes, avail: selectedAvailability, price: priceRange, discounts: selectedDiscounts }), [products, selectedCategories, selectedInstitutions, selectedType, selectedColors, selectedSizes, selectedAvailability, priceRange, selectedDiscounts]);
-  const categoryBase = useMemo(() => applyFilters(products, { genders: selectedGenders, unis: selectedInstitutions, type: selectedType, colors: selectedColors, sizes: selectedSizes, avail: selectedAvailability, price: priceRange, discounts: selectedDiscounts }), [products, selectedGenders, selectedInstitutions, selectedType, selectedColors, selectedSizes, selectedAvailability, priceRange, selectedDiscounts]);
-
   // Categories with zero matching products under the current filter context are
   // dropped from the sidebar entirely instead of showing a dead "Blazer (0)" row.
-  const visibleClothingCategories = useMemo(
-    () => sortedClothingCategories.filter(cat => categoryBase.some(p => p.category === cat)),
-    [sortedClothingCategories, categoryBase]
-  );
-
-  const visibleAccessorySubcategories = useMemo(
-    () => accessorySubcategories.filter(cat => categoryBase.some(p => p.category === cat)),
-    [accessorySubcategories, categoryBase]
-  );
-
-  const institutionBase = useMemo(() => applyFilters(products, { genders: selectedGenders, cats: selectedCategories, type: selectedType, colors: selectedColors, sizes: selectedSizes, avail: selectedAvailability, price: priceRange, discounts: selectedDiscounts }), [products, selectedGenders, selectedCategories, selectedType, selectedColors, selectedSizes, selectedAvailability, priceRange, selectedDiscounts]);
-  const sizeBase = useMemo(() => applyFilters(products, { genders: selectedGenders, cats: selectedCategories, unis: selectedInstitutions, type: selectedType, colors: selectedColors, avail: selectedAvailability, price: priceRange, discounts: selectedDiscounts }), [products, selectedGenders, selectedCategories, selectedInstitutions, selectedType, selectedColors, selectedAvailability, priceRange, selectedDiscounts]);
-  const availBase = useMemo(() => applyFilters(products, { genders: selectedGenders, cats: selectedCategories, unis: selectedInstitutions, type: selectedType, colors: selectedColors, sizes: selectedSizes, price: priceRange, discounts: selectedDiscounts }), [products, selectedGenders, selectedCategories, selectedInstitutions, selectedType, selectedColors, selectedSizes, priceRange, selectedDiscounts]);
-  const colorBase = useMemo(() => applyFilters(products, { genders: selectedGenders, cats: selectedCategories, unis: selectedInstitutions, type: selectedType, sizes: selectedSizes, avail: selectedAvailability, price: priceRange, discounts: selectedDiscounts }), [products, selectedGenders, selectedCategories, selectedInstitutions, selectedType, selectedSizes, selectedAvailability, priceRange, selectedDiscounts]);
-  const discountBase = useMemo(() => applyFilters(products, { genders: selectedGenders, cats: selectedCategories, unis: selectedInstitutions, type: selectedType, colors: selectedColors, sizes: selectedSizes, avail: selectedAvailability, price: priceRange }), [products, selectedGenders, selectedCategories, selectedInstitutions, selectedType, selectedColors, selectedSizes, selectedAvailability, priceRange]);
-
-  const filteredProducts = useMemo(() => {
-    let result = [...products];
-    if (selectedGenders.length) result = result.filter(p => p.gender?.some(g => selectedGenders.includes(g)));
-    if (selectedCategories.length) result = result.filter(p => selectedCategories.includes(p.category));
-    if (selectedInstitutions.length) result = result.filter(p => !!p.institution && selectedInstitutions.includes(p.institution));
-    if (selectedType) result = result.filter(p => (p.institutionType ?? 'university') === selectedType);
-    if (selectedColors.length) result = result.filter(p => p.colors?.some(c => selectedColors.includes(c.name)));
-    if (selectedSizes.length) result = result.filter(p => p.sizes?.some(s => selectedSizes.includes(s)));
-    if (selectedAvailability.length) {
-      result = result.filter(p => selectedAvailability.includes(p.inStock ? 'in' : 'out'));
-    }
-    result = result.filter(p => {
-      const effectivePrice = p.salePrice || p.price;
-      return effectivePrice >= priceRange[0] && effectivePrice <= priceRange[1];
-    });
-    if (selectedDiscounts.length) result = result.filter(p => matchesDiscountTiers(p, selectedDiscounts));
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      result = result.filter(p =>
-        p.name.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
-      );
-    }
-    switch (sort) {
-      case 'bestselling':
-        result.sort((a, b) => {
-          const catDiff = (categoryRank.get(a.category) ?? Infinity) - (categoryRank.get(b.category) ?? Infinity);
-          if (catDiff !== 0) return catDiff;
-          return (a.institution || '').localeCompare(b.institution || '');
-        });
-        break;
-      case 'price-asc': result.sort((a, b) => (a.salePrice || a.price) - (b.salePrice || b.price)); break;
-      case 'price-desc': result.sort((a, b) => (b.salePrice || b.price) - (a.salePrice || a.price)); break;
-      default: break;
-    }
-    return result;
-  }, [products, selectedGenders, selectedCategories, selectedInstitutions, selectedType, selectedColors, selectedSizes, selectedAvailability, selectedDiscounts, priceRange, searchQuery, sort, categoryRank]);
-
-  // One grid tile per color variant (so a 3-color product shows 3 tiles). When a
-  // color filter is active, only the matching color variant(s) are shown per
-  // product rather than all of that product's colors.
-  const gridEntries = useMemo(() => {
-    const entries: { key: string; product: Product; color?: ProductColor }[] = [];
-    filteredProducts.forEach(p => {
-      if (p.colors && p.colors.length > 0) {
-        const toShow = selectedColors.length > 0
-          ? p.colors.filter(c => selectedColors.includes(c.name))
-          : p.colors;
-        toShow.forEach(c => entries.push({ key: `${p.id}-${c.name}`, product: p, color: c }));
-      } else {
-        entries.push({ key: p.id, product: p });
-      }
-    });
-    return entries;
-  }, [filteredProducts, selectedColors]);
-
-  const totalPages = Math.max(1, Math.ceil(gridEntries.length / PAGE_SIZE));
-  const pagedEntries = useMemo(
-    () => gridEntries.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
-    [gridEntries, page],
-  );
+  const visibleClothingCategories = sortedClothingCategories.filter(cat => (facets.category[cat] ?? 0) > 0);
+  const visibleAccessorySubcategories = accessorySubcategories.filter(cat => (facets.category[cat] ?? 0) > 0);
 
   // Jump back to page 1 whenever filters/sort change the result set, and clamp
   // down if the current page no longer exists (e.g. a filter shrinks the list).
@@ -518,13 +384,6 @@ export function ShopPage() {
     }
     setPage(1);
   }, [filterSignature]);
-
-  useEffect(() => {
-    // Skip while products are still loading — gridEntries/totalPages are both
-    // artificially 1 at that point, which would otherwise clamp a restored page back down.
-    if (loading) return;
-    if (page > totalPages) setPage(totalPages);
-  }, [totalPages, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Restore scroll position after returning via Back — must wait for products to
   // finish loading so the page is tall enough to actually scroll to that position.
@@ -557,7 +416,7 @@ export function ShopPage() {
   }, []);
 
   const clearFilters = () => {
-    setPriceRange([minPrice, maxPrice]);
+    setPriceRange(null);
     setSearchQuery('');
     setSearchParams(selectedType ? { type: selectedType } : {}, { replace: true });
   };
@@ -645,7 +504,7 @@ export function ShopPage() {
                   <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Gender</h4>
                   <div className="space-y-2">
                     {(['men', 'women'] as const).map(gender => {
-                      const count = genderBase.filter(p => p.gender?.includes(gender)).length;
+                      const count = facets.gender[gender] ?? 0;
                       return (
                         <label key={gender} className="flex items-center gap-2 text-sm text-[#666] cursor-pointer hover:text-[#1A1A1A]">
                           <input type="checkbox" checked={selectedGenders.includes(gender)} onChange={() => toggleGender(gender)} className="accent-[#1A1A1A]" />
@@ -664,7 +523,7 @@ export function ShopPage() {
                     <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Universities</h4>
                     <div className="space-y-2">
                       {(expandedFilters.has('universities') ? universities : universities.slice(0, FILTER_LIMIT)).map(uni => {
-                        const count = institutionBase.filter(p => p.institution === uni).length;
+                        const count = facets.institution[uni] ?? 0;
                         return (
                           <label key={uni} className="flex items-center gap-2 text-sm text-[#666] cursor-pointer hover:text-[#1A1A1A]">
                             <input type="checkbox" checked={selectedInstitutions.includes(uni)} onChange={() => toggleInstitution(uni)} className="accent-[#1A1A1A]" />
@@ -691,7 +550,7 @@ export function ShopPage() {
                     <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Schools</h4>
                     <div className="space-y-2">
                       {(expandedFilters.has('schools') ? schools : schools.slice(0, FILTER_LIMIT)).map(school => {
-                        const count = institutionBase.filter(p => p.institution === school).length;
+                        const count = facets.institution[school] ?? 0;
                         return (
                           <label key={school} className="flex items-center gap-2 text-sm text-[#666] cursor-pointer hover:text-[#1A1A1A]">
                             <input type="checkbox" checked={selectedInstitutions.includes(school)} onChange={() => toggleInstitution(school)} className="accent-[#1A1A1A]" />
@@ -717,7 +576,7 @@ export function ShopPage() {
                   <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Categories</h4>
                   <div className="space-y-2">
                     {(expandedFilters.has('categories') ? visibleClothingCategories : visibleClothingCategories.slice(0, FILTER_LIMIT)).map(cat => {
-                      const count = categoryBase.filter(p => p.category === cat).length;
+                      const count = facets.category[cat] ?? 0;
                       const label = CATEGORY_LABELS[cat] || cat;
                       return (
                         <label key={cat} className="flex items-center gap-2 text-sm text-[#666] cursor-pointer hover:text-[#1A1A1A]">
@@ -756,7 +615,7 @@ export function ShopPage() {
                               }}
                               className="accent-[#1A1A1A]"
                             />
-                            Accessories ({categoryBase.filter(p => accessoryCategories.includes(p.category)).length})
+                            Accessories ({facets.accessories})
                           </label>
                           <button
                             type="button"
@@ -769,7 +628,7 @@ export function ShopPage() {
                         {accessoriesOpen && (
                           <div className="mt-2 ml-4 space-y-2">
                             {visibleAccessorySubcategories.map(cat => {
-                              const count = categoryBase.filter(p => p.category === cat).length;
+                              const count = facets.category[cat] ?? 0;
                               return (
                                 <label key={cat} className="flex items-center gap-2 text-sm text-[#666] cursor-pointer hover:text-[#1A1A1A]">
                                   <input type="checkbox" checked={selectedCategories.includes(cat)} onChange={() => toggleCategory(cat)} className="accent-[#1A1A1A]" />
@@ -790,7 +649,7 @@ export function ShopPage() {
                     <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Size</h4>
                     <div className="space-y-2">
                       {allSizes.map(size => {
-                        const count = sizeBase.filter(p => p.sizes?.includes(size)).length;
+                        const count = facets.size[size] ?? 0;
                         return (
                           <label key={size} className="flex items-center gap-2 text-sm text-[#666] cursor-pointer hover:text-[#1A1A1A]">
                             <input type="checkbox" checked={selectedSizes.includes(size)} onChange={() => toggleSize(size)} className="accent-[#1A1A1A]" />
@@ -806,25 +665,25 @@ export function ShopPage() {
                 <div className="mb-6">
                   <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Price</h4>
                   <div className="flex items-center gap-3 mb-4">
-                    <span className="text-xs text-[#666]">AED {priceRange[0]}</span>
+                    <span className="text-xs text-[#666]">AED {shownPrice[0]}</span>
                     <span className="text-xs text-[#666]">-</span>
-                    <span className="text-xs text-[#666]">AED {priceRange[1]}</span>
+                    <span className="text-xs text-[#666]">AED {shownPrice[1]}</span>
                   </div>
                   <div className="relative h-4">
                     <div className="absolute top-1/2 left-0 right-0 h-1 -translate-y-1/2 rounded-full bg-[#E5E5E5]" />
                     <div
                       className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-[#1A1A1A]"
                       style={{
-                        left: `${((priceRange[0] - minPrice) / (maxPrice - minPrice || 1)) * 100}%`,
-                        right: `${100 - ((Math.min(priceRange[1], maxPrice) - minPrice) / (maxPrice - minPrice || 1)) * 100}%`,
+                        left: `${((shownPrice[0] - minPrice) / (maxPrice - minPrice || 1)) * 100}%`,
+                        right: `${100 - ((Math.min(shownPrice[1], maxPrice) - minPrice) / (maxPrice - minPrice || 1)) * 100}%`,
                       }}
                     />
                     <input
                       type="range"
                       min={minPrice}
                       max={maxPrice}
-                      value={priceRange[0]}
-                      onChange={e => setPriceRange([Math.min(parseInt(e.target.value), priceRange[1] - 1), priceRange[1]])}
+                      value={shownPrice[0]}
+                      onChange={e => setPriceRange([Math.min(parseInt(e.target.value), shownPrice[1] - 1), shownPrice[1]])}
                       className="dual-range-input"
                       aria-label="Minimum price"
                     />
@@ -832,8 +691,8 @@ export function ShopPage() {
                       type="range"
                       min={minPrice}
                       max={maxPrice}
-                      value={Math.min(priceRange[1], maxPrice)}
-                      onChange={e => setPriceRange([priceRange[0], Math.max(parseInt(e.target.value), priceRange[0] + 1)])}
+                      value={Math.min(shownPrice[1], maxPrice)}
+                      onChange={e => setPriceRange([shownPrice[0], Math.max(parseInt(e.target.value), shownPrice[0] + 1)])}
                       className="dual-range-input"
                       aria-label="Maximum price"
                     />
@@ -846,7 +705,7 @@ export function ShopPage() {
                   <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Color</h4>
                   <div className="flex flex-wrap gap-2">
                     {(expandedFilters.has('colors') ? colorOptions : colorOptions.slice(0, FILTER_LIMIT)).map(c => {
-                      const count = colorBase.filter(p => p.colors?.some(pc => pc.name === c.name)).length;
+                      const count = facets.color[c.name] ?? 0;
                       return (
                         <button
                           key={c.name}
@@ -875,7 +734,7 @@ export function ShopPage() {
                   <h4 className="text-sm font-semibold uppercase tracking-wider mb-3">Discount Range</h4>
                   <div className="space-y-2">
                     {(expandedFilters.has('discount') ? DISCOUNT_TIERS : DISCOUNT_TIERS.slice(0, FILTER_LIMIT)).map(tier => {
-                      const count = discountBase.filter(p => discountPercent(p) >= tier).length;
+                      const count = facets.discount[tier] ?? 0;
                       return (
                         <label key={tier} className="flex items-center gap-2 text-sm text-[#666] cursor-pointer hover:text-[#1A1A1A]">
                           <input type="checkbox" checked={selectedDiscounts.includes(String(tier))} onChange={() => toggleDiscount(String(tier))} className="accent-[#1A1A1A]" />
@@ -921,11 +780,11 @@ export function ShopPage() {
                   <div className="space-y-2">
                     <label className="flex items-center gap-2 text-sm text-[#666] cursor-pointer">
                       <input type="checkbox" checked={selectedAvailability.includes('in')} onChange={() => toggleAvailability('in')} className="accent-[#1A1A1A]" />
-                      In stock ({availBase.filter(p => p.inStock).length})
+                      In stock ({facets.availability.in})
                     </label>
                     <label className="flex items-center gap-2 text-sm text-[#666] cursor-pointer">
                       <input type="checkbox" checked={selectedAvailability.includes('out')} onChange={() => toggleAvailability('out')} className="accent-[#1A1A1A]" />
-                      Out of stock ({availBase.filter(p => !p.inStock).length})
+                      Out of stock ({facets.availability.out})
                     </label>
                   </div>
                 </div>
@@ -955,7 +814,7 @@ export function ShopPage() {
                   )}
                 </div>
                 <p className="text-sm text-[#666] whitespace-nowrap">
-                  Showing {pagedEntries.length} of {gridEntries.length} products
+                  Showing {pagedEntries.length} of {total} products
                 </p>
               </div>
               <div className="flex items-center gap-4">
@@ -988,15 +847,15 @@ export function ShopPage() {
             </div>
 
             {/* Product Grid */}
-            {loading ? (
+            {!data && !failed ? (
               <div className={`grid gap-6 ${gridCols === 2 ? 'grid-cols-2' : gridCols === 3 ? 'grid-cols-2 md:grid-cols-3' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'}`}>
                 {Array.from({ length: gridCols === 2 ? 8 : gridCols === 3 ? 9 : 12 }).map((_, i) => (
                   <ProductCardSkeleton key={i} />
                 ))}
               </div>
-            ) : gridEntries.length > 0 ? (
+            ) : total > 0 ? (
               <>
-                <div className={`grid gap-6 ${gridCols === 2 ? 'grid-cols-2' : gridCols === 3 ? 'grid-cols-2 md:grid-cols-3' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'}`}>
+                <div className={`grid gap-6 transition-opacity ${loading ? 'opacity-60' : ''} ${gridCols === 2 ? 'grid-cols-2' : gridCols === 3 ? 'grid-cols-2 md:grid-cols-3' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'}`}>
                   {pagedEntries.map(({ key, product, color }) => (
                     <div key={key} className="shop-card">
                       <ProductCard product={product} color={color} />
@@ -1006,13 +865,13 @@ export function ShopPage() {
                 {totalPages > 1 && (
                   <div className="flex items-center justify-center gap-2 mt-10 pt-6 border-t border-[#E5E5E5]">
                     <button
-                      onClick={() => { setPage((p) => p - 1); window.scrollTo(0, 0); }}
-                      disabled={page <= 1}
+                      onClick={() => { setPage(currentPage - 1); window.scrollTo(0, 0); }}
+                      disabled={currentPage <= 1}
                       className="text-sm border border-[#E5E5E5] px-4 py-2 hover:border-[#1A1A1A] transition-colors disabled:opacity-40 disabled:hover:border-[#E5E5E5] disabled:cursor-not-allowed"
                     >
                       Previous
                     </button>
-                    {getPageList(page, totalPages).map((p, i) =>
+                    {getPageList(currentPage, totalPages).map((p, i) =>
                       p === '...' ? (
                         <span key={`ellipsis-${i}`} className="w-9 h-9 flex items-center justify-center text-sm text-[#999]">
                           ...
@@ -1021,9 +880,9 @@ export function ShopPage() {
                         <button
                           key={p}
                           onClick={() => { setPage(p); window.scrollTo(0, 0); }}
-                          aria-current={p === page ? 'page' : undefined}
+                          aria-current={p === currentPage ? 'page' : undefined}
                           className={`w-9 h-9 flex items-center justify-center text-sm border transition-colors ${
-                            p === page
+                            p === currentPage
                               ? 'bg-[#1A1A1A] text-white border-[#1A1A1A]'
                               : 'border-[#E5E5E5] hover:border-[#1A1A1A]'
                           }`}
@@ -1033,8 +892,8 @@ export function ShopPage() {
                       )
                     )}
                     <button
-                      onClick={() => { setPage((p) => p + 1); window.scrollTo(0, 0); }}
-                      disabled={page >= totalPages}
+                      onClick={() => { setPage(currentPage + 1); window.scrollTo(0, 0); }}
+                      disabled={currentPage >= totalPages}
                       className="text-sm border border-[#E5E5E5] px-4 py-2 hover:border-[#1A1A1A] transition-colors disabled:opacity-40 disabled:hover:border-[#E5E5E5] disabled:cursor-not-allowed"
                     >
                       Next
@@ -1044,8 +903,17 @@ export function ShopPage() {
               </>
             ) : (
               <div className="text-center py-20">
-                <p className="text-lg text-[#666] mb-4">No products match your filters.</p>
-                <button onClick={clearFilters} className="text-sm underline font-medium">Clear all filters</button>
+                {failed ? (
+                  <>
+                    <p className="text-lg text-[#666] mb-4">Products couldn't be loaded. Please check your connection.</p>
+                    <button onClick={() => window.location.reload()} className="text-sm underline font-medium">Try again</button>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-lg text-[#666] mb-4">No products match your filters.</p>
+                    <button onClick={clearFilters} className="text-sm underline font-medium">Clear all filters</button>
+                  </>
+                )}
               </div>
             )}
           </div>

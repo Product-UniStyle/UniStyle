@@ -4,7 +4,7 @@ import { X, ShoppingBag, Heart, Lock, ShieldCheck, Tag, MapPin, ChevronLeft, Che
 import { useCart, type CartItem } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { useAuth, type Address } from '@/context/AuthContext';
-import { useProducts } from '@/hooks/useProducts';
+import { useProductList } from '@/hooks/useProducts';
 import { showToast } from '@/components/ToastContainer';
 import { COUNTRIES } from '@/data/countries';
 
@@ -342,7 +342,7 @@ function ChangeAddressModal({ onClose }: { onClose: () => void }) {
 }
 
 function YouMayAlsoLike() {
-  const { products } = useProducts();
+  const { products } = useProductList({ limit: 4 });
   const { addToCart } = useCart();
   const { isInWishlist, addToWishlist, removeFromWishlist } = useWishlist();
   const suggestions = products.slice(0, 4);

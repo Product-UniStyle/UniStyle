@@ -9,6 +9,7 @@ import Order from '../models/Order.js';
 import { requireAdmin, requireEditorOrAdmin } from '../middleware/auth.js';
 import { sendStaffCredentials, sendDeliveryOtp } from '../lib/mailer.js';
 import { createPresignedUploadUrl } from '../lib/s3.js';
+import { webpLinkOrOriginal } from '../lib/webp.js';
 import { clearCatalogCache } from './products.js';
 
 const router = Router();
@@ -86,6 +87,18 @@ router.post('/upload-url', requireEditorOrAdmin, async (req, res, next) => {
     }
     next(err);
   }
+});
+
+// POST /api/admin/upload-webp — after a photo is uploaded, make its WebP copy
+// (the original stays on S3) and return the link to use. If the copy can't be
+// made, the original link comes back, so the upload still works.
+router.post('/upload-webp', requireEditorOrAdmin, async (req, res) => {
+  const { url } = req.body ?? {};
+  if (typeof url !== 'string' || !url) {
+    return res.status(400).json({ error: 'url is required' });
+  }
+  const webpUrl = await webpLinkOrOriginal(url);
+  res.json({ url: webpUrl, webp: webpUrl !== url });
 });
 
 // GET /api/admin/users — list admin/editor users (admin only)

@@ -193,6 +193,13 @@ export const api = {
       body: JSON.stringify({ contentType, size }),
     }),
 
+  // Makes the WebP copy of an uploaded photo (the original is kept) and returns the link to save.
+  getWebpUrl: (url: string) =>
+    adminRequest<{ url: string; webp: boolean }>('/admin/upload-webp', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+
   getAdminUsers: () =>
     adminRequest<{ users: BackendStaffUser[] }>('/admin/users'),
 

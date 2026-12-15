@@ -6,6 +6,7 @@ import { parseProductsFromCsv, slugify } from '../lib/sheetImport.js';
 import { requireImportKey } from '../middleware/importAuth.js';
 import { requireEditorOrAdmin } from '../middleware/auth.js';
 import { buildShopPage } from '../lib/shopCatalog.js';
+import { useWebpLinks } from '../lib/webp.js';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -89,6 +90,9 @@ router.post('/import-sheet', requireImportKey, upload.single('file'), async (req
         products,
       });
     }
+
+    // Our own PNG/JPG photo links are saved as their WebP copies (made if missing).
+    await useWebpLinks(products);
 
     let imported = 0;
     for (const product of products) {

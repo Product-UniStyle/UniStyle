@@ -64,8 +64,12 @@ export function ImageUploader({ images, onChange, onBusyChange }: Props) {
         throw new Error(`Upload to S3 failed (${putRes.status})`);
       }
 
+      // Save the smaller WebP copy's link (the original stays on S3). If that
+      // step fails, keep the original link so the upload still counts.
+      const savedUrl = await api.getWebpUrl(publicUrl).then((r) => r.url, () => publicUrl);
+
       const slot = pendingSlotsRef.current.find((s) => s.id === slotId);
-      if (slot) slot.url = publicUrl;
+      if (slot) slot.url = savedUrl;
       commitSlots();
 
       setUploading((prev) => prev.map((u) => u.id === slotId ? { ...u, progress: 'done' } : u));

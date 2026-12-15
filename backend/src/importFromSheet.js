@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { connectDb } from './lib/db.js';
 import { parseProductsFromCsv } from './lib/sheetImport.js';
 import Product from './models/Product.js';
+import { useWebpLinks } from './lib/webp.js';
 
 // Imports products from the data team's CSV export into MongoDB.
 // Usage:
@@ -42,6 +43,8 @@ async function main() {
 
   await connectDb();
   console.log('\nConnected to MongoDB. Importing...');
+  // Our own PNG/JPG photo links are saved as their WebP copies (made if missing).
+  await useWebpLinks(products);
   for (const product of products) {
     await Product.findOneAndUpdate(
       { slug: product.slug },

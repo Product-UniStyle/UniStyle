@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import { Link, useSearchParams, useLocation } from 'react-router-dom';
 import { X, Filter, Grid3X3, LayoutGrid, LayoutList, ChevronDown, ChevronRight, Search, GraduationCap } from 'lucide-react';
 import type { Product, ProductColor } from '@/data/products';
@@ -52,13 +52,88 @@ function getPageList(current: number, total: number): (number | '...')[] {
   return list;
 }
 
-function ProductCard({ product, color }: { product: Product; color?: ProductColor }) {
+type CoverLoading = { loading: 'eager' | 'lazy'; fetchPriority?: 'high' };
+type PreviewStatus = 'loading' | 'ready' | 'failed';
+
+function ProductCardPhotos({ name, images, linkTo, loading, fetchPriority }: CoverLoading & {
+  name: string;
+  images: string[];
+  linkTo: string;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [preview, setPreview] = useState({
+    current: 0,
+    next: 0,
+    status: {} as Record<number, PreviewStatus | undefined>,
+  });
+
+  useEffect(() => {
+    if (!hovered || images.length < 2 || preview.status[preview.next] === 'loading') return;
+
+    const timer = setTimeout(() => {
+      setPreview(prev => {
+        const next = (prev.next + 1) % images.length;
+        const status = prev.status[next];
+        if (next === 0 || status === 'ready') return { ...prev, next, current: next };
+        if (status) return { ...prev, next };
+        return { ...prev, next, status: { ...prev.status, [next]: 'loading' } };
+      });
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [hovered, images.length, preview]);
+
+  function finishPreview(index: number, status: 'ready' | 'failed') {
+    setPreview(prev => ({
+      ...prev,
+      current: status === 'ready' && prev.next === index ? index : prev.current,
+      status: { ...prev.status, [index]: status },
+    }));
+  }
+
+  return (
+    <Link
+      to={linkTo}
+      className="block relative aspect-square overflow-hidden"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => {
+        setHovered(false);
+        setPreview(prev => ({ ...prev, current: 0, next: 0 }));
+      }}
+    >
+      {images.map((src, i) => {
+        const cover = i === 0;
+        const status = preview.status[i];
+        if (!cover && (!status || status === 'failed')) return null;
+
+        return (
+          <img
+            key={i}
+            src={src}
+            alt={cover ? name : ''}
+            loading={cover ? loading : 'eager'}
+            fetchPriority={cover ? fetchPriority : undefined}
+            onLoad={status === 'loading' ? () => finishPreview(i, 'ready') : undefined}
+            onError={status === 'loading' ? () => finishPreview(i, 'failed') : undefined}
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${i === preview.current ? 'opacity-100' : 'opacity-0'}`}
+          />
+        );
+      })}
+      {images.length > 1 && (
+        <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+          {images.map((_, i) => (
+            <span key={i} className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${i === preview.current ? 'bg-white scale-125' : 'bg-white/50'}`} />
+          ))}
+        </div>
+      )}
+    </Link>
+  );
+}
+
+function ProductCard({ product, color, loading, fetchPriority }: CoverLoading & { product: Product; color?: ProductColor }) {
   const { isInWishlist, addToWishlist, removeFromWishlist } = useWishlist();
   const inWishlist = isInWishlist(product.id, color?.name ?? null);
   const hasCountdown = !!product.countdownEnd;
   const [countdown, setCountdown] = useState({ days: 0, hours: 0, mins: 0, secs: 0 });
-  const [imgIndex, setImgIndex] = useState(0);
-  const cycleRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const images = (color?.images && color.images.length > 0) ? color.images : product.images;
   const linkTo = `/product/${product.slug}${color ? `?color=${encodeURIComponent(color.name)}` : ''}`;
 
@@ -83,37 +158,14 @@ function ProductCard({ product, color }: { product: Product; color?: ProductColo
   return (
     <div className="group">
       <div className="relative bg-[#F5F5F5] overflow-hidden">
-        <Link
-          to={linkTo}
-          className="block relative aspect-square overflow-hidden"
-          onMouseEnter={() => {
-            if (images.length < 2) return;
-            cycleRef.current = setInterval(() => {
-              setImgIndex(prev => (prev + 1) % images.length);
-            }, 1200);
-          }}
-          onMouseLeave={() => {
-            if (cycleRef.current) clearInterval(cycleRef.current);
-            setImgIndex(0);
-          }}
-        >
-          {images.map((src, i) => (
-            <img
-              key={i}
-              src={src}
-              alt={product.name}
-              loading="lazy"
-              className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${i === imgIndex ? 'opacity-100' : 'opacity-0'}`}
-            />
-          ))}
-          {images.length > 1 && (
-            <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-              {images.map((_, i) => (
-                <span key={i} className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${i === imgIndex ? 'bg-white scale-125' : 'bg-white/50'}`} />
-              ))}
-            </div>
-          )}
-        </Link>
+        <ProductCardPhotos
+          key={JSON.stringify(images)}
+          name={product.name}
+          images={images}
+          linkTo={linkTo}
+          loading={loading}
+          fetchPriority={fetchPriority}
+        />
         {product.badge && (
           <span className="absolute top-3 left-3 bg-[#1A1A1A] text-white text-[11px] font-medium px-2 py-1">{product.badge}</span>
         )}
@@ -295,6 +347,21 @@ export function ShopPage() {
     return q.toString();
   }, [searchParams, debouncedPrice, debouncedSearch, sort, page]);
   const { data, tiles: pagedEntries, loading, failed } = useShop(shopQuery);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [firstRowSize, setFirstRowSize] = useState(1);
+  const hasTiles = pagedEntries.length > 0;
+
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!hasTiles || !grid) return;
+
+    const observer = new ResizeObserver(() => {
+      setFirstRowSize(getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length);
+    });
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [gridCols, hasTiles]);
+
   const facets = data?.facets ?? EMPTY_FACETS;
   const options = data?.options ?? EMPTY_OPTIONS;
   const total = data?.total ?? 0;
@@ -855,10 +922,15 @@ export function ShopPage() {
               </div>
             ) : total > 0 ? (
               <>
-                <div className={`grid gap-6 transition-opacity ${loading ? 'opacity-60' : ''} ${gridCols === 2 ? 'grid-cols-2' : gridCols === 3 ? 'grid-cols-2 md:grid-cols-3' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'}`}>
-                  {pagedEntries.map(({ key, product, color }) => (
+                <div ref={gridRef} className={`grid gap-6 transition-opacity ${loading ? 'opacity-60' : ''} ${gridCols === 2 ? 'grid-cols-2' : gridCols === 3 ? 'grid-cols-2 md:grid-cols-3' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'}`}>
+                  {pagedEntries.map(({ key, product, color }, index) => (
                     <div key={key} className="shop-card">
-                      <ProductCard product={product} color={color} />
+                      <ProductCard
+                        product={product}
+                        color={color}
+                        loading={index < firstRowSize ? 'eager' : 'lazy'}
+                        fetchPriority={index === 0 ? 'high' : undefined}
+                      />
                     </div>
                   ))}
                 </div>

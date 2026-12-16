@@ -497,7 +497,7 @@ export function ProductPage() {
           {/* Images */}
           <div className="grid grid-cols-[48px_minmax(0,1fr)] sm:grid-cols-[64px_minmax(0,1fr)] items-start lg:items-stretch gap-3">
             <div className="relative bg-[#E5E2E1] overflow-hidden cursor-zoom-in max-h-[55vh] lg:max-h-none lg:min-h-[60vh]" onClick={() => setZoomOpen(true)}>
-              <img src={displayImages[mainImage]} alt={product.name} className="w-full h-[55vh] lg:absolute lg:inset-0 lg:h-full object-contain p-6" />
+              <img src={displayImages[mainImage]} alt={product.name} fetchPriority="high" className="w-full h-[55vh] lg:absolute lg:inset-0 lg:h-full object-contain p-6" />
               {product.badge && (
                 <span className="absolute top-4 right-4 bg-[#1A1A1A] text-white text-xs font-medium px-3 py-1.5">{product.badge}</span>
               )}
@@ -538,7 +538,7 @@ export function ProductPage() {
                   aria-pressed={mainImage === i}
                   className={`shrink-0 bg-[#F5F5F5] border-2 rounded-md overflow-hidden ${mainImage === i ? 'border-[#1A1A1A]' : 'border-transparent'}`}
                 >
-                  <img src={img} alt="" className="w-full aspect-[3/4] object-contain" />
+                  <img src={img} alt="" loading="lazy" className="w-full aspect-[3/4] object-contain" />
                 </button>
               ))}
             </div>

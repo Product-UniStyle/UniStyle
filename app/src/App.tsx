@@ -3,6 +3,7 @@ import { CartProvider } from '@/context/CartContext';
 import { WishlistProvider } from '@/context/WishlistContext';
 import { AuthProvider } from '@/context/AuthContext';
 import { ScrollToTop } from '@/components/ScrollToTop';
+import RouteSeo from '@/components/RouteSeo';
 import { Header } from '@/components/Header';
 import { Footer } from '@/components/Footer';
 import { ToastContainer } from '@/components/ToastContainer';
@@ -62,6 +63,7 @@ function App() {
         <WishlistProvider>
           <CartProvider>
             <ScrollToTop />
+            <RouteSeo />
             <AppLayout />
           </CartProvider>
         </WishlistProvider>

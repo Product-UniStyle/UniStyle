@@ -26,7 +26,14 @@ const orderSchema = new mongoose.Schema({
     enum: ['PENDING', 'PAID', 'SHIPPED', 'DELIVERED', 'CANCELLED', 'REFUNDED'],
     default: 'PENDING',
   },
-  total: { type: Number, required: true }, // cents
+  total: { type: Number, required: true }, // fils, the full amount charged
+  // How the total was made up (fils). Missing on orders placed before this was added.
+  subtotal: Number,
+  discount: Number,
+  shippingCost: Number,
+  tax: Number,
+  shippingMethod: { type: String, enum: ['standard', 'express'] },
+  promoCode: String,
   stripeSessionId: { type: String, unique: true, sparse: true },
   shippingAddress: { type: addressSnapshotSchema, required: true },
   items: { type: [orderItemSchema], default: [] },

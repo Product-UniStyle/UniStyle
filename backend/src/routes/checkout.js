@@ -4,6 +4,7 @@ import { z } from 'zod';
 import CartItem from '../models/CartItem.js';
 import Order from '../models/Order.js';
 import { requireAuth } from '../middleware/auth.js';
+import { CURRENCY, calculateTotals, isValidPromo } from '../lib/pricing.js';
 
 const router = Router();
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
@@ -24,6 +25,10 @@ const checkoutSchema = z.object({
   // Cart line ids the user checked on the cart page. Omitted/empty means "check out
   // everything currently in the cart" (kept for backward compatibility).
   itemIds: z.array(z.string().length(24)).optional(),
+  shippingMethod: z.enum(['standard', 'express']).default('standard'),
+  promoCode: z.string().trim().toUpperCase().optional(),
+  // The total (fils) the customer was shown. If ours differs, we stop instead of charging.
+  expectedTotal: z.number().int().optional(),
 });
 
 // POST /api/checkout/create-session
@@ -42,12 +47,30 @@ router.post('/create-session', requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: data.itemIds?.length ? 'Selected items not found in cart' : 'Cart is empty' });
     }
 
-    const total = cartItems.reduce((sum, item) => sum + item.productId.price * item.quantity, 0);
+    if (data.promoCode && !isValidPromo(data.promoCode)) {
+      return res.status(400).json({ error: 'Invalid promo code' });
+    }
+
+    const totals = calculateTotals({
+      subtotal: cartItems.reduce((sum, item) => sum + item.productId.price * item.quantity, 0),
+      shippingMethod: data.shippingMethod,
+      promoCode: data.promoCode,
+    });
+
+    if (data.expectedTotal !== undefined && data.expectedTotal !== totals.total) {
+      return res.status(409).json({ error: 'The price of your order has changed. Please refresh the page and check the new total.' });
+    }
 
     // Create a PENDING order first so we have a record even if the user abandons checkout
     const order = await Order.create({
       userId: req.user.id,
-      total,
+      total: totals.total,
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      shippingCost: totals.shipping,
+      tax: totals.tax,
+      shippingMethod: data.shippingMethod,
+      promoCode: data.promoCode,
       shippingAddress: data.shippingAddress,
       items: cartItems.map((item) => ({
         productId: item.productId._id,
@@ -75,21 +98,46 @@ router.post('/create-session', requireAuth, async (req, res, next) => {
 
     const line_items = cartItems.map((item) => ({
       price_data: {
-        currency: 'usd',
+        currency: CURRENCY,
         product_data: {
           name: item.productId.name,
           images: item.productId.images?.slice(0, 1) ?? [],
           metadata: { size: item.size ?? '', color: item.color ?? '' },
         },
-        unit_amount: item.productId.price, // cents
+        unit_amount: item.productId.price, // fils
       },
       quantity: item.quantity,
     }));
+
+    const addCharge = (name, amount) => {
+      if (amount > 0) {
+        line_items.push({
+          price_data: { currency: CURRENCY, product_data: { name }, unit_amount: amount },
+          quantity: 1,
+        });
+      }
+    };
+    addCharge(data.shippingMethod === 'express' ? 'Express Shipping' : 'Standard Shipping', totals.shipping);
+    addCharge('Tax', totals.tax);
+
+    // Stripe has no negative line items, so the promo goes in as a one-time coupon.
+    let discounts;
+    if (totals.discount > 0) {
+      const coupon = await stripe.coupons.create({
+        amount_off: totals.discount,
+        currency: CURRENCY,
+        duration: 'once',
+        max_redemptions: 1,
+        name: data.promoCode,
+      });
+      discounts = [{ coupon: coupon.id }];
+    }
 
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       payment_method_types: ['card'],
       line_items,
+      ...(discounts && { discounts }),
       customer_email: req.user.email,
       success_url: `${process.env.CLIENT_URL}/account?order=success&orderId=${order.id}`,
       cancel_url: `${process.env.CLIENT_URL}/checkout?cancelled=true`,

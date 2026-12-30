@@ -5,6 +5,7 @@ import { useCart } from '@/context/CartContext';
 import { useAuth, type Address } from '@/context/AuthContext';
 import { showToast } from '@/components/ToastContainer';
 import { api, ApiError } from '@/lib/api';
+import { calculateTotals } from '@/lib/pricing';
 import { COUNTRIES } from '@/data/countries';
 
 // Delivery estimate is computed from today using the same "5-7 business days"
@@ -25,7 +26,7 @@ function formatEstimateDate(date: Date): string {
 }
 
 export function CheckoutPage() {
-  const { selectedItems: items, selectedSubtotal: subtotal, discount, removeItems } = useCart();
+  const { selectedItems: items, selectedSubtotal: subtotal, discount, promoApplied, promoCode, removeItems } = useCart();
   const { user, isAuthenticated, refreshOrders, addAddress, updateAddress, removeAddress } = useAuth();
   const navigate = useNavigate();
 
@@ -65,9 +66,9 @@ export function CheckoutPage() {
     }
   }, [user, selectedAddressId, addressFormOpen]);
 
-  const shippingCost = shippingMethod === 'express' ? 15 : subtotal > 100 ? 0 : 8;
-  const tax = (subtotal - discount) * 0.08;
-  const total = subtotal - discount + shippingCost + tax;
+  const { shipping: shippingCost, tax, total, totalFils } = calculateTotals(subtotal, discount, shippingMethod);
+  const totalMrp = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  const mrpDiscount = totalMrp - subtotal;
 
   const [estMinDays, estMaxDays] = shippingMethod === 'express' ? [2, 3] : [5, 7];
   const deliveryEstimate = `${formatEstimateDate(addBusinessDays(new Date(), estMinDays))} - ${formatEstimateDate(addBusinessDays(new Date(), estMaxDays))}`;
@@ -189,12 +190,15 @@ export function CheckoutPage() {
           phone: shippingData.phone || undefined,
         },
         itemIds: orderedItemIds,
+        shippingMethod,
+        promoCode: promoApplied ? promoCode : undefined,
+        expectedTotal: totalFils,
       });
 
       if (url) {
         // Real Stripe checkout: nothing is paid yet, so don't claim success or
         // clear the cart until the webhook actually confirms payment.
-        window.location.href = url;
+        window.location.assign(url);
       } else {
         removeItems(orderedItemIds);
         showToast('Order placed successfully!');
@@ -578,11 +582,17 @@ export function CheckoutPage() {
                 <div className="space-y-2 pb-4 border-b border-[#E5E5E5] mb-4">
                   <div className="flex justify-between text-sm">
                     <span className="text-[#666]">Total MRP</span>
-                    <span className="font-medium">AED {items.reduce((sum, item) => sum + item.product.price * item.quantity, 0).toFixed(2)}</span>
+                    <span className="font-medium">AED {totalMrp.toFixed(2)}</span>
                   </div>
-                  {discount > 0 && (
+                  {mrpDiscount > 0 && (
                     <div className="flex justify-between text-sm text-green-600">
                       <span>Discount on MRP</span>
+                      <span>-AED {mrpDiscount.toFixed(2)}</span>
+                    </div>
+                  )}
+                  {discount > 0 && (
+                    <div className="flex justify-between text-sm text-green-600">
+                      <span>Coupon Discount ({promoCode})</span>
                       <span>-AED {discount.toFixed(2)}</span>
                     </div>
                   )}

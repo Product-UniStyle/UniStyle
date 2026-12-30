@@ -163,7 +163,13 @@ export const api = {
     request<void>(`/wishlist/${productId}${color !== undefined ? `?color=${encodeURIComponent(color)}` : ''}`, { method: 'DELETE' }),
 
   // ---- Checkout / Orders ----
-  createCheckoutSession: (data: { shippingAddress: BackendAddressInput; itemIds?: string[] }) =>
+  createCheckoutSession: (data: {
+    shippingAddress: BackendAddressInput;
+    itemIds?: string[];
+    shippingMethod: 'standard' | 'express';
+    promoCode?: string;
+    expectedTotal: number;
+  }) =>
     request<{ orderId: string; redirectUrl?: string; url?: string }>('/checkout/create-session', {
       method: 'POST',
       body: JSON.stringify(data),

@@ -1,10 +1,12 @@
 import { useParams, Link, Navigate } from 'react-router-dom';
 import { blogPosts } from '@/data/blog';
+import { usePageSeo } from '@/lib/seo';
 import { ArrowLeft } from 'lucide-react';
 
 export function BlogPostPage() {
   const { slug } = useParams<{ slug: string }>();
   const post = blogPosts.find(p => p.slug === slug);
+  usePageSeo(post?.title, post?.excerpt);
 
   if (!post) return <Navigate to="/blog" />;
 

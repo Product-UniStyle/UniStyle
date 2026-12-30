@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useCallback, useMemo, useEf
 import type { Product } from '@/data/products';
 import { api, type BackendCartItem } from '@/lib/api';
 import { adaptProduct } from '@/lib/productAdapter';
+import { promoDiscount } from '@/lib/pricing';
 import { useAuth } from '@/context/AuthContext';
 import { safeLocalStorage } from '@/lib/safeStorage';
 
@@ -243,7 +244,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     () => selectedItems.reduce((sum, item) => sum + (item.product.salePrice || item.product.price) * item.quantity, 0),
     [selectedItems]
   );
-  const discount = useMemo(() => promoApplied ? selectedSubtotal * 0.1 : 0, [promoApplied, selectedSubtotal]);
+  const discount = useMemo(() => promoApplied ? promoDiscount(selectedSubtotal) : 0, [promoApplied, selectedSubtotal]);
 
   return (
     <CartContext.Provider value={{

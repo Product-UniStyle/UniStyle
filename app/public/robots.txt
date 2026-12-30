@@ -1,0 +1,8 @@
+User-agent: *
+Disallow: /admin
+Disallow: /account
+Disallow: /cart
+Disallow: /checkout
+Disallow: /wishlist
+
+Sitemap: https://uni-style-fe.vercel.app/sitemap.xml

@@ -4,6 +4,7 @@ import { Heart, HelpCircle, Truck, Share2, Check, Star, ChevronLeft, ChevronRigh
 import { useProduct, useProductList } from '@/hooks/useProducts';
 import type { Product } from '@/data/products';
 import { api, type BackendReview } from '@/lib/api';
+import { usePageSeo } from '@/lib/seo';
 import { getSizeChart } from '@/data/sizeCharts';
 
 function SizeGuideDrawer({ product, image, selectedSize, onSelect, onClose, inWishlist, onToggleWishlist, onAddToBag }: {
@@ -285,6 +286,10 @@ export function ProductPage() {
   const { isInWishlist, addToWishlist, removeFromWishlist } = useWishlist();
   const sectionRef = useRef<HTMLDivElement>(null);
 
+  usePageSeo(
+    product ? [product.name, product.institution].filter(Boolean).join(' - ') : undefined,
+    product?.description,
+  );
   const [selectedColor, setSelectedColor] = useState(product?.colors?.[0]?.name || '');
   const [selectedSize, setSelectedSize] = useState('');
   const [quantity, setQuantity] = useState(1);
